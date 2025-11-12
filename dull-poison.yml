@@ -1,0 +1,285 @@
+name: dull-poison
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch: # Allow manual triggering
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            wget \
+            cpio \
+            unzip \
+            rsync \
+            bc \
+            libncurses5-dev \
+            git \
+            file \
+            autoconf \
+            automake \
+            pkg-config \
+            libsdl2-dev \
+            libsdl2-net-dev \
+            libavcodec-dev \
+            libavformat-dev \
+            libswscale-dev \
+            libfreetype6-dev \
+            libpng-dev \
+            nasm
+
+      - name: Cache Buildroot downloads
+        uses: actions/cache@v3
+        with:
+          path: ~/buildroot-2024.02/dl
+          key: buildroot-dl-${{ hashFiles('**/buildroot-config') }}
+          restore-keys: |
+            buildroot-dl-
+
+      - name: Download and extract Buildroot
+        run: |
+          cd ~
+          wget https://buildroot.org/downloads/buildroot-2024.02.tar.gz
+          tar xzf buildroot-2024.02.tar.gz
+          cd buildroot-2024.02
+
+      - name: Apply libffi patch
+        run: |
+          cd ~/buildroot-2024.02
+
+          # Apply libffi patch to fix build error
+          if [ -f package/libffi/libffi.mk ]; then
+            cp package/libffi/libffi.mk package/libffi/libffi.mk.backup
+
+            # Use awk for precise line replacement
+            awk '
+              /^LIBFFI_VERSION = / { print "LIBFFI_VERSION = 3.4.6"; next }
+              /^LIBFFI_SITE = / {
+                print "LIBFFI_SITE = https://github.com/libffi/libffi/releases/download/v$(LIBFFI_VERSION)"
+                # Skip continuation lines (lines starting with whitespace and containing URLs)
+                while (getline > 0 && /^[[:space:]]+http/) { }
+                if (NF > 0) print  # Print the line after continuation if it exists
+                next
+              }
+              /--enable-exec-static-tramp/ { gsub(/--enable-exec-static-tramp/, "--disable-exec-static-tramp") }
+              { print }
+            ' package/libffi/libffi.mk.backup > package/libffi/libffi.mk
+
+            # Verify the file is still valid
+            if ! grep -q "LIBFFI_VERSION" package/libffi/libffi.mk; then
+              echo "ERROR: libffi.mk appears corrupted, restoring backup"
+              cp package/libffi/libffi.mk.backup package/libffi/libffi.mk
+              exit 1
+            fi
+
+            # Update checksum for version 3.4.6 if hash file exists
+            if [ -f package/libffi/libffi.hash ]; then
+              cp package/libffi/libffi.hash package/libffi/libffi.hash.backup
+              awk '
+                /^sha256.*libffi-/ { print "sha256  b0dea9df23c863a7a50e825440f3ebffabd65df1497108e5d437747843895a4e  libffi-3.4.6.tar.gz"; next }
+                { print }
+              ' package/libffi/libffi.hash.backup > package/libffi/libffi.hash
+            fi
+          fi
+
+      - name: Configure Buildroot
+        run: |
+          cd ~/buildroot-2024.02
+          make qemu_x86_64_defconfig
+
+          # Apply custom configuration using sed to modify .config directly
+          # Enable packages by adding them if not present or updating existing lines
+          sed -i 's/# BR2_PACKAGE_SDL2 is not set/BR2_PACKAGE_SDL2=y/' .config
+          grep -q "^BR2_PACKAGE_SDL2=" .config || echo "BR2_PACKAGE_SDL2=y" >> .config
+
+          sed -i 's/# BR2_PACKAGE_SDL2_NET is not set/BR2_PACKAGE_SDL2_NET=y/' .config
+          grep -q "^BR2_PACKAGE_SDL2_NET=" .config || echo "BR2_PACKAGE_SDL2_NET=y" >> .config
+
+          sed -i 's/# BR2_PACKAGE_MESA3D is not set/BR2_PACKAGE_MESA3D=y/' .config
+          grep -q "^BR2_PACKAGE_MESA3D=" .config || echo "BR2_PACKAGE_MESA3D=y" >> .config
+
+          sed -i 's/# BR2_PACKAGE_ALSA_LIB is not set/BR2_PACKAGE_ALSA_LIB=y/' .config
+          grep -q "^BR2_PACKAGE_ALSA_LIB=" .config || echo "BR2_PACKAGE_ALSA_LIB=y" >> .config
+
+          sed -i 's/# BR2_PACKAGE_ALSA_UTILS is not set/BR2_PACKAGE_ALSA_UTILS=y/' .config
+          grep -q "^BR2_PACKAGE_ALSA_UTILS=" .config || echo "BR2_PACKAGE_ALSA_UTILS=y" >> .config
+
+          sed -i 's/# BR2_PACKAGE_XORG7 is not set/BR2_PACKAGE_XORG7=y/' .config
+          grep -q "^BR2_PACKAGE_XORG7=" .config || echo "BR2_PACKAGE_XORG7=y" >> .config
+
+          # Enable X server and xinit
+          sed -i 's/# BR2_PACKAGE_XSERVER_XORG_SERVER is not set/BR2_PACKAGE_XSERVER_XORG_SERVER=y/' .config
+          grep -q "^BR2_PACKAGE_XSERVER_XORG_SERVER=" .config || echo "BR2_PACKAGE_XSERVER_XORG_SERVER=y" >> .config
+
+          sed -i 's/# BR2_PACKAGE_XAPP_XINIT is not set/BR2_PACKAGE_XAPP_XINIT=y/' .config
+          grep -q "^BR2_PACKAGE_XAPP_XINIT=" .config || echo "BR2_PACKAGE_XAPP_XINIT=y" >> .config
+
+          # Enable fbdev video driver (more generic than Intel-specific)
+          sed -i 's/# BR2_PACKAGE_XDRIVER_XF86_VIDEO_FBDEV is not set/BR2_PACKAGE_XDRIVER_XF86_VIDEO_FBDEV=y/' .config
+          grep -q "^BR2_PACKAGE_XDRIVER_XF86_VIDEO_FBDEV=" .config || echo "BR2_PACKAGE_XDRIVER_XF86_VIDEO_FBDEV=y" >> .config
+
+          sed -i 's/# BR2_PACKAGE_LIBPCAP is not set/BR2_PACKAGE_LIBPCAP=y/' .config
+          grep -q "^BR2_PACKAGE_LIBPCAP=" .config || echo "BR2_PACKAGE_LIBPCAP=y" >> .config
+
+          # Set filesystem options
+          sed -i 's/BR2_TARGET_ROOTFS_EXT2_SIZE=.*/BR2_TARGET_ROOTFS_EXT2_SIZE="512M"/' .config
+          grep -q "^BR2_TARGET_ROOTFS_EXT2_SIZE=" .config || echo 'BR2_TARGET_ROOTFS_EXT2_SIZE="512M"' >> .config
+
+          sed -i 's/BR2_ROOTFS_OVERLAY=.*/BR2_ROOTFS_OVERLAY="overlay"/' .config
+          grep -q "^BR2_ROOTFS_OVERLAY=" .config || echo 'BR2_ROOTFS_OVERLAY="overlay"' >> .config
+
+          # Let make olddefconfig resolve all dependencies and remove any legacy options
+          make olddefconfig
+
+      - name: Build DOSBox-X from source
+        run: |
+          cd ~
+          if [ ! -d "dosbox-x" ]; then
+            git clone https://github.com/joncampbell123/dosbox-x.git
+          fi
+          cd dosbox-x
+          ./autogen.sh
+          ./configure --prefix=/usr/local --enable-sdl2
+          make -j$(nproc)
+
+      - name: Create overlay structure
+        run: |
+          cd ~/buildroot-2024.02
+          mkdir -p overlay/usr/local/bin
+          mkdir -p overlay/root
+          mkdir -p overlay/etc/init.d
+
+          # Copy DOSBox-X binary from source build
+          cp ~/dosbox-x/src/dosbox-x overlay/usr/local/bin/
+          chmod +x overlay/usr/local/bin/dosbox-x
+
+          # Create X startup script
+          cat > overlay/root/.xinitrc << 'XEOF'
+          #!/bin/sh
+          exec dosbox-x -fullscreen
+          XEOF
+          chmod +x overlay/root/.xinitrc
+
+          # Create init script
+          cat > overlay/etc/init.d/S99dosbox << 'INITEOF'
+          #!/bin/sh
+
+          case "$1" in
+            start)
+              echo "Starting DOSBox-X..."
+              su - root -c "startx" &
+              ;;
+            stop)
+              killall dosbox-x
+              killall X
+              ;;
+            *)
+              echo "Usage: $0 {start|stop}"
+              exit 1
+          esac
+          INITEOF
+          chmod +x overlay/etc/init.d/S99dosbox
+
+          # Set overlay in Buildroot config
+          echo 'BR2_ROOTFS_OVERLAY="overlay"' >> .config
+          make olddefconfig
+
+      - name: Build Buildroot
+        run: |
+          cd ~/buildroot-2024.02
+          make -j$(nproc)
+
+      - name: Prepare artifacts
+        run: |
+          cd ~/buildroot-2024.02
+          mkdir -p artifacts
+
+          # Check what files exist in output/images
+          echo "Contents of output/images:"
+          ls -lh output/images/
+
+          # Copy kernel image (bzImage might be a directory containing the actual file)
+          if [ -f output/images/bzImage/bzImage ]; then
+            cp -fL output/images/bzImage/bzImage artifacts/bzImage
+            echo "Copied bzImage from bzImage/ directory"
+            KERNEL_PATH="output/images/bzImage/bzImage"
+          elif [ -f output/images/bzImage ]; then
+            cp -fL output/images/bzImage artifacts/bzImage
+            echo "Copied bzImage file"
+            KERNEL_PATH="output/images/bzImage"
+          else
+            echo "ERROR: bzImage not found"
+            exit 1
+          fi
+
+          # Copy rootfs (might be ext2 or ext4)
+          ROOTFS_FILE=""
+          if [ -f output/images/rootfs.ext4 ]; then
+            cp -f output/images/rootfs.ext4 artifacts/rootfs.ext4
+            echo "Copied rootfs.ext4"
+            ROOTFS_FILE="rootfs.ext4"
+          elif [ -f output/images/rootfs.ext2 ]; then
+            cp -f output/images/rootfs.ext2 artifacts/rootfs.ext2
+            echo "Copied rootfs.ext2"
+            ROOTFS_FILE="rootfs.ext2"
+          else
+            echo "ERROR: rootfs image not found"
+            exit 1
+          fi
+
+          # Get DOSBox-X version
+          DOSBOX_VERSION=$(cd ~/dosbox-x && git describe --tags --always)
+
+          # Create version info
+          cat > artifacts/BUILD_INFO.txt << EOF
+          Build Date: $(date)
+          Buildroot Version: 2024.02
+          DOSBox-X Version: ${DOSBOX_VERSION}
+          Kernel: $(strings "$KERNEL_PATH" | grep "Linux version" | head -1)
+          Filesystem Size: $(du -h artifacts/$ROOTFS_FILE | cut -f1)
+
+          Files:
+          - bzImage: Linux kernel
+          - $ROOTFS_FILE: Root filesystem with DOSBox-X
+
+          To test with QEMU:
+          qemu-system-x86_64 -M pc -kernel bzImage \\
+            -drive file=$ROOTFS_FILE,if=virtio,format=raw \\
+            -append "root=/dev/vda console=ttyS0" \\
+            -m 2048 -smp 4 -enable-kvm
+
+          To write to USB (CAUTION - destroys data):
+          sudo dd if=$ROOTFS_FILE of=/dev/sdX bs=4M status=progress
+          EOF
+
+          # Create SHA256 checksums
+          cd artifacts
+          sha256sum bzImage $ROOTFS_FILE > SHA256SUMS
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dosbox-x-linux-build
+          path: ~/buildroot-2024.02/artifacts/
+          retention-days: 30
+
+      - name: Create release (on tag)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v1
+        with:
+          files: |
+            ~/buildroot-2024.02/artifacts/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
