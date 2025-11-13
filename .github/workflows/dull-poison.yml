@@ -160,6 +160,7 @@ jobs:
           mkdir -p overlay/usr/local/bin
           mkdir -p overlay/root
           mkdir -p overlay/etc/init.d
+          mkdir -p overlay/etc
 
           # Copy DOSBox-X binary from source build
           cp ~/dosbox-x/src/dosbox-x overlay/usr/local/bin/
@@ -171,6 +172,24 @@ jobs:
           exec dosbox-x -fullscreen
           XEOF
           chmod +x overlay/root/.xinitrc
+
+          # Configure autologin by creating custom inittab
+          # This will automatically login to a root shell on ttyS0
+          cat > overlay/etc/inittab << 'INITTAB_EOF'
+          # /etc/inittab
+          ::sysinit:/etc/init.d/rcS
+
+          # Put a getty on the serial port (with autologin)
+          ttyS0::respawn:-/bin/sh
+
+          # Stuff to do for the 3-finger salute
+          ::ctrlaltdel:/sbin/reboot
+
+          # Stuff to do before rebooting
+          ::shutdown:/etc/init.d/rcK
+          ::shutdown:/sbin/swapoff -a
+          ::shutdown:/bin/umount -a -r
+          INITTAB_EOF
 
           # Create init script
           cat > overlay/etc/init.d/S99dosbox << 'INITEOF'

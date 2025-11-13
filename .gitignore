@@ -1,0 +1,79 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Linux
+*~
+.*.swp
+
+# Build directories and artifacts
+/buildroot-*/
+/artifacts/
+/output/
+/dl/
+/overlay/
+*.o
+*.so
+*.a
+*.ko
+*.img
+*.iso
+*.qcow2
+*.ext2
+*.ext3
+*.ext4
+bzImage
+vmlinuz
+rootfs.*
+
+# Downloaded source archives
+*.tar.gz
+*.tar.bz2
+*.tar.xz
+*.zip
+*.tgz
+
+# QEMU related
+*.qcow
+*.vmdk
+
+# Buildroot config backup files
+*.old
+*.backup
+.config.old
+
+# IDE and editor files
+.vscode/
+.idea/
+*.sublime-*
+.vs/
+*.code-workspace
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+venv/
+env/
+
+# Logs
+*.log
+*.out
+
+# Temporary files
+*.tmp
+*.temp
+tmp/
+temp/
+
+# SSH keys and secrets
+*.pem
+*.key
+id_rsa*
+*.ppk
+
+# Compiled executables
+dosbox-x
